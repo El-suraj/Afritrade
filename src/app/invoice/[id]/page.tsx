@@ -6,6 +6,8 @@ import { ConnectButton } from '@rainbow-me/rainbowkit'
 import { ESCROW_ADDRESS, ESCROW_ABI, USDC_ADDRESS, USDC_ABI, formatUSDC } from '@/lib/contract'
 import { Shield, CheckCircle, Clock, ArrowLeft, ExternalLink } from 'lucide-react'
 import Link from 'next/link'
+import { waitForTransactionReceipt } from '@wagmi/core'
+import { config } from '@/lib/config'
 import { formatDistance } from 'date-fns'
 
 export default function InvoicePage({ params }: { params: Promise<{ id: string }> }) {
@@ -27,8 +29,8 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
     args: [BigInt(id)]
   })
 
-  const { writeContract: approve, data: approveHash } = useWriteContract()
-  const { writeContract: fund, data: fundHash } = useWriteContract()
+  const { writeContract: approveAsync, data: approveHash } = useWriteContract()
+  const { writeContract: fundAsync, data: fundHash } = useWriteContract()
   const { writeContract: release, data: releaseHash } = useWriteContract()
 
   const { isLoading: isApproving } = useWaitForTransactionReceipt({ hash: approveHash })
@@ -51,25 +53,42 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
   const statusLabels = ['Created', 'Funded', 'Completed', 'Refunded', 'Disputed']
   const statusColors = ['yellow', 'blue', 'green', 'red', 'orange']
 
-  const handleApproveAndFund = async () => {
-    // First approve
-    approve({
+const handleApproveAndFund = async () => {
+  try {
+    console.log("Starting Approval...")
+    
+    // 1. Trigger Approval
+    approveAsync({
       address: USDC_ADDRESS,
       abi: USDC_ABI,
       functionName: 'approve',
       args: [ESCROW_ADDRESS, totalAmount]
     })
-    
-    // Then fund (in real app, wait for approval)
-    setTimeout(() => {
-      fund({
-        address: ESCROW_ADDRESS,
-        abi: ESCROW_ABI,
-        functionName: 'fundInvoice',
-        args: [BigInt(id)]
-      })
-    }, 5000)
+    if (!approveHash) return;
+
+    // 2. Once approval is confirmed, trigger funding
+    await waitForTransactionReceipt(config, {
+      hash: approveHash,
+      confirmations: 1 // wait for at least 1 block
+    })
+
+    console.log("Approval confirmed! Now funding...")
+    console.log("Approval initiated...")
+
+    // 3. Trigger Funding
+    fundAsync({
+      address: ESCROW_ADDRESS,
+      abi: ESCROW_ABI,
+      functionName: 'fundInvoice',
+      args: [BigInt(id)]
+    })
+
+    console.log("Funding transaction initiated")
+
+  } catch (error) {
+    console.error("Payment flow failed:", error)
   }
+}
 
   const handleReleaseMilestone = (index: number) => {
     release({
